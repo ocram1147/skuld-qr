@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# QR codes between the screen, the clipboard and a phone.
+#
+#   skuld-qr show [text]    show text (default: the clipboard) as a QR code
+#   skuld-qr scan [image]   read a QR code from a screen region (or an image file) and copy it
+#
+# What a code says is only copied, never opened: look at it before you use it.
+set -euo pipefail
+
+MAX_BYTES=2000   # what still scans from a screen; the format itself stops at 2953
+
+notify() { notify-send -a skuld-qr -- "$1" "${2:-}" 2>/dev/null || true; }
+fail() { printf 'skuld-qr: %s\n' "$1" >&2; notify "QR code" "$1"; exit 1; }
+need() { local c; for c in "$@"; do command -v "$c" >/dev/null || fail "$c is not installed"; done; }
+
+# The image can hold a password, so it lives in the private runtime directory and goes away.
+dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/skuld-qr.XXXXXX")
+trap 'rm -rf "$dir"' EXIT
+
+show() {
+    need qrencode imv
+    local text
+    if (($#)); then text=$*; else need wl-paste; text=$(wl-paste --no-newline --type text 2>/dev/null) || true; fi
+    [[ -n $text ]] || fail "the clipboard has no text"
+    (($(printf %s "$text" | wc -c) <= MAX_BYTES)) || fail "too long for a QR code (over $MAX_BYTES bytes)"
+    printf %s "$text" | qrencode -8 -l M -s 12 -m 4 -o "$dir/code.png"
+    imv -w skuld-qr "$dir/code.png"
+}
+
+scan() {
+    need zbarimg wl-copy
+    local image=${1:-} region text rc=0
+    if [[ -z $image ]]; then
+        need grim slurp
+        region=$(slurp -d 2>/dev/null) || exit 0
+        image=$dir/region.png
+        grim -g "$region" "$image"
+    fi
+    [[ -r $image ]] || fail "cannot read $image"
+    # binary: zbar otherwise guesses an encoding and garbles accents
+    zbarimg --quiet --raw --oneshot -Sdisable -Sqrcode.enable -Sbinary -- "$image" >"$dir/text" 2>"$dir/error" || rc=$?
+    ((rc != 4)) || fail "no QR code found"       # zbarimg's status for "nothing there"
+    ((rc == 0)) || fail "could not read the image: $(tail -n 1 "$dir/error")"
+    text=$(iconv -f UTF-8 -t UTF-8 "$dir/text" 2>/dev/null) || text=$(iconv -f ISO-8859-1 -t UTF-8 "$dir/text")
+    printf %s "$text" | wl-copy
+    notify "QR code copied" "$(head -c 200 <<<"$text" | sed 's/&/\&amp;/g; s/</\&lt;/g')"
+}
+
+case "${1:-show}" in
+    show) (($#)) && shift; show "$@" ;;
+    scan) shift; scan "$@" ;;
+    -h | --help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac

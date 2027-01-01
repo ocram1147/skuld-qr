@@ -1,0 +1,3 @@
+description = "QR codes: show the clipboard as one (SUPER+SHIFT+Q) or read one from the screen (SUPER+ALT+Q)"
+packages = ["qrencode", "zbar", "grim", "slurp", "wl-clipboard", "libnotify", "imv"]
+bin = ["skuld-qr"]
